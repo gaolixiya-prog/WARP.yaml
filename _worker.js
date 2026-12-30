@@ -2763,6 +2763,8 @@ function renderLandingProxies(vpnGateNames, chainNames = [], preferAutoLanding =
     if (preferAutoLanding) {
         items.push(JSON.stringify("🛟 智能落地"));
         seen.add("🛟 智能落地");
+        items.push(JSON.stringify("⚡ 住宅自动"));
+        seen.add("⚡ 住宅自动");
     }
     items.push(JSON.stringify("🚀 节点选择"));
     seen.add("🚀 节点选择");
