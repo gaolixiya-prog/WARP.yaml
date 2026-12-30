@@ -1701,6 +1701,28 @@ rules:
   - RULE-SET,private,DIRECT
   # 广告拦截
   - RULE-SET,ads,REJECT
+  # IP 检测/测速站点强制走落地，避免被 cn-domain 误判为直连
+  - DOMAIN-SUFFIX,ipinfo.io,🏠 落地选择
+  - DOMAIN-SUFFIX,ipwho.is,🏠 落地选择
+  - DOMAIN-SUFFIX,ipapi.co,🏠 落地选择
+  - DOMAIN-SUFFIX,ip-api.com,🏠 落地选择
+  - DOMAIN-SUFFIX,ipapi.is,🏠 落地选择
+  - DOMAIN-SUFFIX,ip.sb,🏠 落地选择
+  - DOMAIN-SUFFIX,ipip.net,🏠 落地选择
+  - DOMAIN-SUFFIX,ip.cn,🏠 落地选择
+  - DOMAIN-SUFFIX,ip138.com,🏠 落地选择
+  - DOMAIN-SUFFIX,whatismyipaddress.com,🏠 落地选择
+  - DOMAIN-SUFFIX,whatismyip.com,🏠 落地选择
+  - DOMAIN-SUFFIX,myip.com,🏠 落地选择
+  - DOMAIN-SUFFIX,ipchicken.com,🏠 落地选择
+  - DOMAIN-SUFFIX,checkip.amazonaws.com,🏠 落地选择
+  - DOMAIN-SUFFIX,ifconfig.me,🏠 落地选择
+  - DOMAIN-SUFFIX,icanhazip.com,🏠 落地选择
+  - DOMAIN-SUFFIX,ipify.org,🏠 落地选择
+  - DOMAIN-SUFFIX,ipleak.net,🏠 落地选择
+  - DOMAIN-SUFFIX,browserleaks.com,🏠 落地选择
+  - DOMAIN-SUFFIX,whoer.net,🏠 落地选择
+  - DOMAIN-SUFFIX,ipaddress.com,🏠 落地选择
   # 国内域名直连
   - RULE-SET,cn-domain,DIRECT
   # 国内 IP 直连（no-resolve：不触发额外 DNS 解析）
