@@ -49,7 +49,7 @@ const Version = '1.0', Build = '2026-12-29 03:42:23';
 /* ------------------------------ 1. 常量 ------------------------------ */
 
 const DEFAULT_RAW_BASE =
-    "https://raw.githubusercontent.com/CMToolbox/Warp.yaml/refs/heads/main/admin";
+    "https://raw.githubusercontent.com/gaolixiya-prog/WARP.yaml/refs/heads/main/admin";
 
 // 本地兜底注册入口：路径前缀与 api.cloudflareclient.com 上的版本路径一一对应。
 // 在线列表拉取成功且校验通过时优先使用在线入口；拉取失败 / 超时 / 校验不通过时回退到这里。
@@ -57,15 +57,12 @@ const DEFAULT_RAW_BASE =
 // 第一个入口失败就换下一个，起到分流与容错的作用。
 // 注意：入口地址属内部实现细节，不得出现在响应文案、注释或日志里。
 const REG_PROXIES = [
-    "https://api-cloudflareclient-com.cmliussss.net",
-    "https://api-cloudflareclient-com.cmliussss.com",
-    "https://g-api-cloudflareclient-com.090227.xyz",
-    "https://f-api-cloudflareclient-com.090227.xyz",
+    "https://api.cloudflareclient.com",
 ];
 
 // 在线注册入口列表地址与拉取 / 缓存策略：
 // 成功缓存 5 分钟，超时 4 秒，失败冷却 1 分钟；失败时一律回退本地 REG_PROXIES（不沿用旧在线缓存）。
-const REG_PROXIES_ONLINE_URL = "https://raw.githubusercontent.com/cmliu/cmliu/refs/heads/main/json/warp-reg-proxies.json";
+const REG_PROXIES_ONLINE_URL = "";
 const REG_PROXIES_ONLINE_TIMEOUT_MS = 4000;
 const REG_PROXIES_ONLINE_TTL_MS = 5 * 60 * 1000;
 const REG_PROXIES_FAIL_COOLDOWN_MS = 60 * 1000;
@@ -871,6 +868,7 @@ async function fetchOnlineRegProxies() {
  * @returns {Promise<string[]>} 入口 base 数组副本
  */
 async function loadRegProxies() {
+    if (!REG_PROXIES_ONLINE_URL) return REG_PROXIES.slice();
     const now = Date.now();
     if (regProxiesOnlineCache && regProxiesOnlineCache.expiresAt > now) {
         return regProxiesOnlineCache.list.slice();
