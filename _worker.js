@@ -1504,17 +1504,11 @@ profile:
   store-fake-ip: true
 
 # ---------------------------------------------------------------------------
-# 2. geodata（GEOIP 规则与 geosite: 策略依赖，必须有）
+# 2. Geo data（不加载 geosite/geoip 数据库；规则集统一使用 MRS）
 # ---------------------------------------------------------------------------
-geox-url:
-  geoip: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
-  geosite: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
-  mmdb: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
-geo-auto-update: true
-geo-update-interval: 24
 
 # ---------------------------------------------------------------------------
-# 3. DNS（fake-ip + 国内 DoH 解析，并按 geosite 分流国内外域名）
+# 3. DNS（fake-ip + 国内 DoH 解析；代理流量由远端 DNS 解析）
 # ---------------------------------------------------------------------------
 dns:
   enable: true
@@ -1545,14 +1539,6 @@ dns:
   proxy-server-nameserver:
     - 223.5.5.5
     - 119.29.29.29
-  # 按 geosite 分流：国内域名用国内 DoH，海外域名用海外 DoH（避免解析被污染）
-  nameserver-policy:
-    "geosite:cn":
-      - https://dns.alidns.com/dns-query
-      - https://doh.pub/dns-query
-    "geosite:geolocation-!cn":
-      - https://cloudflare-dns.com/dns-query
-      - https://dns.google/dns-query
 
 # ---------------------------------------------------------------------------
 # 4. TUN（默认关闭；客户端需要全局接管流量时改为 true）
@@ -1629,7 +1615,7 @@ proxy-groups:
     proxies: __LANDING_PROXIES__
 
 # ---------------------------------------------------------------------------
-# 8. rule-providers（规则集在线拉取 + 本地缓存，无需内置大文件）
+# 8. rule-providers（MRS 规则集在线拉取 + 本地缓存，iOS 内存占用更低）
 #    镜像切换：把下方 URL 中的
 #      https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/
 #    整体替换为
@@ -1645,51 +1631,51 @@ rule-providers:
   lan-ip:
     type: http
     behavior: ipcidr
-    format: yaml
+    format: mrs
     interval: 86400
     proxy: DIRECT
-    path: ./ruleset/lan-ip.yaml
-    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.yaml"
+    path: ./ruleset/lan-ip.mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs"
   private:
     type: http
     behavior: domain
-    format: yaml
+    format: mrs
     interval: 86400
     proxy: DIRECT
-    path: ./ruleset/private.yaml
-    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.yaml"
+    path: ./ruleset/private.mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.mrs"
   ads:
     type: http
     behavior: domain
-    format: yaml
+    format: mrs
     interval: 86400
     proxy: DIRECT
-    path: ./ruleset/ads.yaml
-    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.yaml"
+    path: ./ruleset/ads.mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/category-ads-all.mrs"
   cn-domain:
     type: http
     behavior: domain
-    format: yaml
+    format: mrs
     interval: 86400
     proxy: DIRECT
-    path: ./ruleset/cn-domain.yaml
-    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.yaml"
+    path: ./ruleset/cn-domain.mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs"
   cn-ip:
     type: http
     behavior: ipcidr
-    format: yaml
+    format: mrs
     interval: 86400
     proxy: DIRECT
-    path: ./ruleset/cn-ip.yaml
-    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.yaml"
+    path: ./ruleset/cn-ip.mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs"
   proxy-domain:
     type: http
     behavior: domain
-    format: yaml
+    format: mrs
     interval: 86400
     proxy: DIRECT
-    path: ./ruleset/proxy-domain.yaml
-    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.yaml"
+    path: ./ruleset/proxy-domain.mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/geolocation-!cn.mrs"
 
 # ---------------------------------------------------------------------------
 # 9. rules（自上而下首次命中即生效，顺序不可变）
@@ -1731,8 +1717,6 @@ rules:
   - RULE-SET,cn-ip,DIRECT,no-resolve
   # 境外域名走代理（先经「🏠 落地选择」：默认首项 🚀 节点选择 = 不套落地）
   - RULE-SET,proxy-domain,🏠 落地选择
-  # geodata 兜底：国内 IP 仍直连
-  - GEOIP,CN,DIRECT
   # 其余全部走代理（经「🏠 落地选择」出网）
   - MATCH,🏠 落地选择
 
@@ -2623,15 +2607,17 @@ function renderProxy(protocol, wg, masque, endpoint, name) {
  * @param {object} masque MASQUE 设备记录（KV warp:masque:v1）
  * @param {object} [endpoints] 端点配置（缺省用内置 CFG.endpoints；可为在线拉取后的合并结果）
  * @param {boolean} [includeIpv6] 是否为 IPv6 来源请求（为 true 时在各协议 IPv4 节点后追加 ipv6s 补充节点）
+ * @param {string[]} [protocols] 要生成的协议顺序；缺省为全部协议。手机精简订阅只传 MASQUE_H2
  * @returns {{proxies: string, nodeNames: string[]}}
  *          proxies 首字符为 "\n"；nodeNames 顺序与 proxies 中的节点顺序一致。
  */
-function 生成proxies(wg, masque, endpoints = CFG.endpoints, includeIpv6 = false) {
+function 生成proxies(wg, masque, endpoints = CFG.endpoints, includeIpv6 = false, protocols = PROTOCOL_ORDER) {
     const used = new Set();
     const nodeNames = [];
     const blocks = [];
+    const protocolList = Array.isArray(protocols) ? protocols : PROTOCOL_ORDER;
 
-    for (const protocol of PROTOCOL_ORDER) {
+    for (const protocol of protocolList) {
         // 每协议独立展开（序号各自从 1 起）；IPv6 来源时同协议 IPv4 在前、IPv6 补充节点在后，序号连续
         expandEndpoints(protocol, masque, endpoints, includeIpv6).forEach((endpoint, index) => {
             const baseName = `${protocol}-${index + 1}`;
@@ -2894,10 +2880,11 @@ function renderMihomoConfig(template, {
  * @param {boolean} [includeIpv6] 是否为 IPv6 来源请求（为 true 时追加各协议 ipv6s 补充节点）
  * @param {object[]} [chainNodes] 链式落地节点数组（按当前节点顺序传入，直接决定 proxies 与
  *        「🏠 落地选择」里的相对顺序）；省略/空数组时输出与改动前保持等价
+ * @param {string[]} [protocols] 要生成的 WARP 协议；缺省为全部协议，手机精简订阅只传 MASQUE_H2
  * @returns {string} 可被 mihomo 直接加载的完整 YAML（确定性输出，无时间戳）
  */
-function 生成完整配置(wg, masque, vpnGateNodes = [], endpoints = CFG.endpoints, includeIpv6 = false, chainNodes = []) {
-    const { proxies, nodeNames } = 生成proxies(wg, masque, endpoints, includeIpv6);
+function 生成完整配置(wg, masque, vpnGateNodes = [], endpoints = CFG.endpoints, includeIpv6 = false, chainNodes = [], protocols = PROTOCOL_ORDER) {
+    const { proxies, nodeNames } = 生成proxies(wg, masque, endpoints, includeIpv6, protocols);
     const gate = Array.isArray(vpnGateNodes) ? vpnGateNodes : [];
     // 每个落地节点块自带前导 "\n"；用 "\n" 连接后相邻两块之间恰好是 1 个空行
     const vpnGateProxies = gate.map(renderVpnGateProxy).join("\n");
@@ -4707,6 +4694,18 @@ function isShadowrocketUa(ua) {
 }
 
 /**
+ * 是否请求手机精简订阅：`?mobile=1`（或 profile=mobile/ios）显式开启，另兼容 UA 明确含 ClashMi 的客户端。
+ *  iOS VPN 扩展只有 50MB 内存上限；精简订阅只生成 MASQUE_H2 和最多 10 条日本住宅落地。
+ */
+function isMobileLiteRequest(url, ua) {
+    const mobile = String(url.searchParams.get("mobile") || "").toLowerCase();
+    const profile = String(url.searchParams.get("profile") || "").toLowerCase();
+    if (["1", "true", "yes", "on", "ios", "mobile"].includes(mobile)) return true;
+    if (["mobile", "ios"].includes(profile)) return true;
+    return String(ua === null || ua === undefined ? "" : ua).toLowerCase().includes("clashmi");
+}
+
+/**
  * 取访问者来源 IP（用于判断订阅请求是否来自 IPv6）。
  * 优先 Cloudflare 的 `CF-Connecting-IP`；本地/测试环境可回退 `X-Forwarded-For` 首项或 `X-Real-IP`。
  * @param {Request} request 访问请求
@@ -4748,6 +4747,7 @@ async function handleSub(env, url, ua, includeIpv6 = false) {
 
     // UA 分流：小火箭返回 wg:// / masque:// 链接的 Base64 列表；其余一律 mihomo YAML
     const shadowrocket = isShadowrocketUa(ua);
+    const mobileLite = !shadowrocket && isMobileLiteRequest(url, ua);
     let body = "";
     try {
         if (shadowrocket) {
@@ -4763,9 +4763,22 @@ async function handleSub(env, url, ua, includeIpv6 = false) {
             const [vpnGateNodes, endpoints, chainNodes] = await Promise.all([
                 loadVPNGatePool(env),
                 resolveEndpoints(env, ua),
-                readChainNodes(env),
+                mobileLite ? Promise.resolve([]) : readChainNodes(env),
             ]);
-            body = 生成完整配置(wg, masque, vpnGateNodes, endpoints, includeIpv6, chainNodes);
+            const selectedGateNodes = mobileLite
+                ? vpnGateNodes
+                    .filter((node) => String(node && node.name ? node.name : "").startsWith("🇯🇵 日本-住宅-"))
+                    .slice(0, 10)
+                : vpnGateNodes;
+            body = 生成完整配置(
+                wg,
+                masque,
+                selectedGateNodes,
+                endpoints,
+                mobileLite ? false : includeIpv6,
+                chainNodes,
+                mobileLite ? [PROTOCOL_H2] : PROTOCOL_ORDER,
+            );
         }
     } catch {
         // 凭证损坏同样不给提示，避免暴露内部状态
