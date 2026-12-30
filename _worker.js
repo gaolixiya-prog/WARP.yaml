@@ -1446,7 +1446,7 @@ const MIHOMO_TEMPLATE = `
 #   组名以 emoji 开头便于在客户端里一眼区分用途（组名含 emoji 与空格，YAML 里一律双引号）。
 #   节点名含连字符与下划线（如 MASQUE_H2-1），流式列表里一律保持双引号（生成器已用 JSON.stringify 输出）。
 #
-# 占位符（只有这五个，名字固定，请勿新增第六个；按行替换，注释行不参与替换）：
+# 占位符（只有这六个，名字固定；按行替换，注释行不参与替换）：
 #   __PROXIES__     位于 proxies: 之下，独占一行（保留 2 空格缩进）。
 #                   生成时被替换为节点列表项，每项以 "- " 开头、整体缩进 2 空格。
 #   __NODE_NAMES__  位于「🚀 节点选择」的 proxies: 流式列表内。
@@ -1458,10 +1458,13 @@ const MIHOMO_TEMPLATE = `
 #   __LANDING_PROXIES__  位于「🏠 落地选择」分组的 proxies: 行（独占该行的值位置）。
 #                   生成时被替换为 ["🚀 节点选择"] 或 ["🚀 节点选择", 链式节点..., "🇦🇺 澳大利亚-住宅-1", ...]。
 #                   首项固定为「🚀 节点选择」= 不套落地（沿用 🚀 节点选择 的结果）。
+#                   手机精简订阅会在首项前追加「🛟 智能落地」，默认自动选最快可用住宅。
 #                   链式节点按 KV 数组顺序（默认添加顺序，可在管理面板拖拽调整）排在 VPN Gate 节点之前；
 #                   VPN Gate 成员先排序再添加：国家代码 ASCII 升序 → 住宅优先于机房 → 序号数值升序
 #                   （故 🇯🇵 日本-住宅-2 排在 🇯🇵 日本-住宅-10 前、🇯🇵 日本-住宅-* 全部排在 🇯🇵 日本-机房-* 前）。
 #                   排序只作用于 VPN Gate 部分，proxies: 里的节点定义顺序不变。
+#   __AUTO_LANDING_GROUPS__ 位于 proxy-groups 内独占一行。手机精简订阅替换为「⚡ 住宅自动」
+#                   （只测住宅节点）与「🛟 智能落地」（住宅全挂时回退 🚀 节点选择）；普通订阅整行删除。
 #
 # 校验（生成后必做，替换后的成品文件）：
 #   mihomo -t -f ./warp.yaml
@@ -1602,11 +1605,13 @@ proxy-groups:
   - name: "⚡ 自动选择"
     type: url-test
     url: "https://www.gstatic.com/generate_204"
-    interval: 150
-    tolerance: 50
+    interval: 180
+    tolerance: 20
     include-all: true
     filter: "^MASQUE_H2-"
+  __AUTO_LANDING_GROUPS__
   # 住宅落地出口：默认首项（0 号）固定「🚀 节点选择」= 不追加落地（沿用 🚀 节点选择 的结果，保持原行为）；
+  # 手机精简订阅默认改为首项「🛟 智能落地」= 自动选最快可用住宅，住宅全挂时回退 WARP 直连。
   # 其余成员按「国家代码升序 → 住宅优先于机房 → 序号数值升序」排序后再添加（避免多国节点交错）；
   # 选中任一落地节点即链式：🚀 节点选择（WARP 载体，见节点块的 dialer-proxy）→ VPN Gate OpenVPN 出口
   # 注意：mihomo 的 openvpn 出站只支持 TCP，VPN Gate 侧也只发 IPv4（节点块里 udp: true 仅为内核 outbound 宣告）
@@ -2742,9 +2747,10 @@ function compareVpnGateNames(a, b) {
  * 不修改传入数组。所有项（含首项）统一 JSON.stringify：组名含 emoji 与空格，带双引号才能被 YAML 正确解析。
  * @param {string[]} vpnGateNames VPN Gate 落地节点名列表（按 proxies 里的定义顺序传入，此处排序只影响本分组）
  * @param {string[]} [chainNames] 链式落地节点名列表（按当前节点顺序传入，保持原顺序）
- * @returns {string} 带方括号的流式列表文本；非数组/空数组时返回 `["🚀 节点选择"]`
+ * @param {boolean} [preferAutoLanding] 为 true 时在首项加入「🛟 智能落地」
+ * @returns {string} 带方括号的流式列表文本
  */
-function renderLandingProxies(vpnGateNames, chainNames = []) {
+function renderLandingProxies(vpnGateNames, chainNames = [], preferAutoLanding = false) {
     const names = Array.isArray(vpnGateNames) ? vpnGateNames : [];
     // 复制（map 产生新数组）后再 filter + sort：绝不原地修改调用方传入的数组
     const sorted = names
@@ -2752,8 +2758,14 @@ function renderLandingProxies(vpnGateNames, chainNames = []) {
         .filter((text) => text !== "")
         .sort(compareVpnGateNames);
     const chain = Array.isArray(chainNames) ? chainNames : [];
-    const items = [JSON.stringify("🚀 节点选择")];
-    const seen = new Set(["🚀 节点选择"]);
+    const items = [];
+    const seen = new Set();
+    if (preferAutoLanding) {
+        items.push(JSON.stringify("🛟 智能落地"));
+        seen.add("🛟 智能落地");
+    }
+    items.push(JSON.stringify("🚀 节点选择"));
+    seen.add("🚀 节点选择");
     for (const raw of chain) {
         const text = normalizeVpnGateName(raw);
         if (text === "" || seen.has(text)) continue;
@@ -2766,6 +2778,39 @@ function renderLandingProxies(vpnGateNames, chainNames = []) {
         items.push(JSON.stringify(text));
     }
     return `[${items.join(", ")}]`;
+}
+
+/**
+ * 渲染手机精简订阅的住宅自动组：URLTest 只测住宅节点，全部失败时由 fallback 回退 WARP 直连。
+ * 无住宅节点时返回空串，调用方删除 __AUTO_LANDING_GROUPS__ 占位行，保持普通订阅结构不变。
+ * @param {string[]} autoLandingNames 自动测速的住宅节点名
+ * @returns {string} 两个缩进后的 proxy-groups 成员块；空列表返回空串
+ */
+function renderAutoLandingGroups(autoLandingNames) {
+    const items = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(autoLandingNames) ? autoLandingNames : []) {
+        const text = normalizeVpnGateName(raw);
+        if (text === "" || seen.has(text)) continue;
+        seen.add(text);
+        items.push(JSON.stringify(text));
+    }
+    if (!items.length) return "";
+    return [
+        "  - name: \"⚡ 住宅自动\"",
+        "    type: url-test",
+        "    url: \"https://www.gstatic.com/generate_204\"",
+        "    interval: 180",
+        "    tolerance: 80",
+        "    timeout: 5000",
+        `    proxies: [${items.join(", ")}]`,
+        "  - name: \"🛟 智能落地\"",
+        "    type: fallback",
+        "    url: \"https://www.gstatic.com/generate_204\"",
+        "    interval: 180",
+        "    timeout: 5000",
+        "    proxies: [\"⚡ 住宅自动\", \"🚀 节点选择\"]",
+    ].join("\n");
 }
 
 /**
@@ -2784,7 +2829,7 @@ function normalizeProxyBlock(block) {
  * 按 MIHOMO_TEMPLATE 头部注释的占位符约定，把模板 + 节点数据渲染成最终订阅。
  * 按行处理并跳过注释行：模板头注释里写着占位符名本身，全局 replaceAll 会污染注释。
  *
- * 五个占位符（缺省参数保证旧调用方行为不变）：
+ * 六个占位符（缺省参数保证旧调用方行为不变）：
  *   - __PROXIES__          独占行，整体替换为 proxies 块；
  *   - __CHAIN_PROXIES__    独占行，有链式落地节点则替换为节点块（其前补 1 个空行，与 WARP 节点块
  *                          的分块风格一致），无则整行删除（不留空行）；
@@ -2794,10 +2839,12 @@ function normalizeProxyBlock(block) {
  *   - __LANDING_PROXIES__  行内替换为 ["🚀 节点选择"] 或 ["🚀 节点选择", 链式节点..., "🇦🇺 澳大利亚-住宅-1", ...]；
  *                          首项固定「🚀 节点选择」，其后是链式节点（保持传入顺序）与 VPN Gate 节点
  *                          （先按国家代码升序 → 住宅优先于机房 → 序号数值升序排序，见 compareVpnGateNames）。
+ *   - __AUTO_LANDING_GROUPS__ 手机精简订阅替换为住宅 URLTest + 智能回退组，普通订阅删除。
  *
  * @param {string} template MIHOMO_TEMPLATE 原文
  * @param {{proxies: string, nodeNames: string[], vpnGateProxies?: string, vpnGateNames?: string[],
- *          chainProxies?: string, chainNames?: string[]}} data
+ *          chainProxies?: string, chainNames?: string[], autoLandingNames?: string[],
+ *          preferAutoLanding?: boolean}} data
  *        proxies: 节点块文本，首字符为 "\n"（"\n  - name: ..."）；
  *        nodeNames: 平铺的节点名列表，注入 __NODE_NAMES__；
  *        chainProxies: 链式落地节点块文本（首字符为 "\n"，相邻节点块之间以 1 个空行分隔），
@@ -2808,6 +2855,8 @@ function normalizeProxyBlock(block) {
  *        vpnGateNames: VPN Gate 节点名列表（按 proxies 定义顺序传入），注入 __LANDING_PROXIES__；
  *                        渲染时先排序再添加（国家代码升序 → 住宅优先于机房 → 序号数值升序），
  *                        首项固定为「🚀 节点选择」；传入数组不会被原地修改
+ *        autoLandingNames: 住宅自动测速节点；非空时生成 ⚡ 住宅自动 / 🛟 智能落地 两组
+ *        preferAutoLanding: 为 true 时「🏠 落地选择」首项改为 🛟 智能落地
  * @returns {string} 可被 mihomo 直接加载的完整 YAML
  */
 function renderMihomoConfig(template, {
@@ -2817,10 +2866,13 @@ function renderMihomoConfig(template, {
     vpnGateNames = [],
     chainProxies = "",
     chainNames = [],
+    autoLandingNames = [],
+    preferAutoLanding = false,
 }) {
     if (!proxies || !proxies.trim()) throw new Error("proxies block is empty");
     const names = renderNodeNames(nodeNames);
-    const landing = renderLandingProxies(vpnGateNames, chainNames);
+    const landing = renderLandingProxies(vpnGateNames, chainNames, preferAutoLanding);
+    const autoLanding = renderAutoLandingGroups(autoLandingNames);
     const gateBlock = normalizeProxyBlock(vpnGateProxies);
     const chainBlock = normalizeProxyBlock(chainProxies);
     const lines = [];
@@ -2849,6 +2901,10 @@ function renderMihomoConfig(template, {
                 lines.push("");
                 lines.push(gateBlock);
             }
+            continue;
+        }
+        if (line.trim() === "__AUTO_LANDING_GROUPS__") {
+            if (autoLanding) lines.push(autoLanding);
             continue;
         }
         lines.push(line.split("__NODE_NAMES__").join(names).split("__LANDING_PROXIES__").join(landing));
@@ -2881,9 +2937,10 @@ function renderMihomoConfig(template, {
  * @param {object[]} [chainNodes] 链式落地节点数组（按当前节点顺序传入，直接决定 proxies 与
  *        「🏠 落地选择」里的相对顺序）；省略/空数组时输出与改动前保持等价
  * @param {string[]} [protocols] 要生成的 WARP 协议；缺省为全部协议，手机精简订阅只传 MASQUE_H2
+ * @param {boolean} [autoLanding] 手机精简订阅为 true：住宅自动测活，全部失效回退 WARP 直连
  * @returns {string} 可被 mihomo 直接加载的完整 YAML（确定性输出，无时间戳）
  */
-function 生成完整配置(wg, masque, vpnGateNodes = [], endpoints = CFG.endpoints, includeIpv6 = false, chainNodes = [], protocols = PROTOCOL_ORDER) {
+function 生成完整配置(wg, masque, vpnGateNodes = [], endpoints = CFG.endpoints, includeIpv6 = false, chainNodes = [], protocols = PROTOCOL_ORDER, autoLanding = false) {
     const { proxies, nodeNames } = 生成proxies(wg, masque, endpoints, includeIpv6, protocols);
     const gate = Array.isArray(vpnGateNodes) ? vpnGateNodes : [];
     // 每个落地节点块自带前导 "\n"；用 "\n" 连接后相邻两块之间恰好是 1 个空行
@@ -2895,14 +2952,18 @@ function 生成完整配置(wg, masque, vpnGateNodes = [], endpoints = CFG.endpo
         : [];
     const chainProxies = chain.map(renderChainProxy).join("\n");
     const chainNames = chain.map((node) => String(node.name));
-    return renderMihomoConfig(MIHOMO_TEMPLATE, {
+    const config = renderMihomoConfig(MIHOMO_TEMPLATE, {
         proxies,
         nodeNames,
         vpnGateProxies,
         vpnGateNames,
         chainProxies,
         chainNames,
+        autoLandingNames: autoLanding ? vpnGateNames : [],
+        preferAutoLanding: autoLanding,
     });
+    // 手机会自动选活住宅；不持久化旧手选，避免订阅刷新后仍停在已失效的 VPN Gate 节点。
+    return autoLanding ? config.replace("  store-selected: true", "  store-selected: false") : config;
 }
 
 /* ---------------------------------------------------------------------------
@@ -4695,7 +4756,7 @@ function isShadowrocketUa(ua) {
 
 /**
  * 是否请求手机精简订阅：`?mobile=1`（或 profile=mobile/ios）显式开启，另兼容 UA 明确含 ClashMi 的客户端。
- *  iOS VPN 扩展只有 50MB 内存上限；精简订阅只生成 MASQUE_H2 和最多 10 条日本住宅落地。
+ *  iOS VPN 扩展只有 50MB 内存上限；精简订阅只生成 MASQUE_H2 和日本住宅落地，并自动测活切换。
  */
 function isMobileLiteRequest(url, ua) {
     const mobile = String(url.searchParams.get("mobile") || "").toLowerCase();
@@ -4766,9 +4827,8 @@ async function handleSub(env, url, ua, includeIpv6 = false) {
                 mobileLite ? Promise.resolve([]) : readChainNodes(env),
             ]);
             const selectedGateNodes = mobileLite
-                ? vpnGateNodes
-                    .filter((node) => String(node && node.name ? node.name : "").startsWith("🇯🇵 日本-住宅-"))
-                    .slice(0, 10)
+                ? vpnGateNodes.filter((node) =>
+                    String(node && node.name ? node.name : "").startsWith("🇯🇵 日本-住宅-"))
                 : vpnGateNodes;
             body = 生成完整配置(
                 wg,
@@ -4778,6 +4838,7 @@ async function handleSub(env, url, ua, includeIpv6 = false) {
                 mobileLite ? false : includeIpv6,
                 chainNodes,
                 mobileLite ? [PROTOCOL_H2] : PROTOCOL_ORDER,
+                mobileLite,
             );
         }
     } catch {
