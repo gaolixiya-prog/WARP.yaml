@@ -1442,15 +1442,15 @@ const MIHOMO_TEMPLATE = `
 #   节点名格式：协议-序号（不含端点，端点见各节点 server/port 字段）
 #   例：AmneziaWG-1 / MASQUE_H2-1 / MASQUE_H3-1（同协议内序号各自从 1 递增）
 #   协议固定三种：AmneziaWG、MASQUE_H2、MASQUE_H3（改标签见 PROTOCOL_* 常量）
-#   分组为「🚀 节点选择」（select）、「⚡ 自动选择」（url-test）、「🏠 落地选择」（select），定义见下方 proxy-groups。
+#   分组为「🚀 节点选择」（select）、「⚡ 自动选择」（url-test，仅测 MASQUE_H2）、「🏠 落地选择」（select），定义见下方 proxy-groups。
 #   组名以 emoji 开头便于在客户端里一眼区分用途（组名含 emoji 与空格，YAML 里一律双引号）。
 #   节点名含连字符与下划线（如 MASQUE_H2-1），流式列表里一律保持双引号（生成器已用 JSON.stringify 输出）。
 #
 # 占位符（只有这五个，名字固定，请勿新增第六个；按行替换，注释行不参与替换）：
 #   __PROXIES__     位于 proxies: 之下，独占一行（保留 2 空格缩进）。
 #                   生成时被替换为节点列表项，每项以 "- " 开头、整体缩进 2 空格。
-#   __NODE_NAMES__  位于 proxy-groups 各分组的 proxies: 流式列表内（🚀 节点选择 / ⚡ 自动选择 各出现一次）。
-#                   生成时被替换为 "节点A", "节点B" 形式的逗号分隔带引号列表。
+#   __NODE_NAMES__  位于「🚀 节点选择」的 proxies: 流式列表内。
+#                   生成时被替换为 "节点A", "节点B" 形式的逗号分隔带引号列表；MASQUE_H2 排最前。
 #   __CHAIN_PROXIES__    位于 proxies: 之下（__PROXIES__ 行之后），独占一行（保留 2 空格缩进）。
 #                   生成时被替换为链式落地节点（socks5 / http / https）列表项；无节点时整行删除。
 #   __VPNGATE_PROXIES__  位于 proxies: 之下（__CHAIN_PROXIES__ 行之后），独占一行（保留 2 空格缩进）。
@@ -1602,22 +1602,24 @@ proxies:
 
 # ---------------------------------------------------------------------------
 # 7. proxy-groups（分组名被 rules 与生成器引用，改名需同步改 rules）
-#    🚀 节点选择（手选）→ ⚡ 自动选择（测速）；两者均引用全部 WARP 节点，节点名自带协议 / 序号，便于手选与排障
+#    🚀 节点选择（手选）默认第一项为 MASQUE_H2-1（TCP 443），并保留全部 WARP 节点便于手选与排障
+#    ⚡ 自动选择（测速）只包含 MASQUE_H2 节点，避免手机网络拦截 AmneziaWG UDP 后自动连到不可用节点
 #    🏠 落地选择（默认首项「🚀 节点选择」= 不套落地）→ 🚀 节点选择（沿用其结果）/ 某个落地节点（链式出口）
 #    组名以 emoji 开头便于一眼区分用途；组名含 emoji 与空格，必须双引号（JSON.stringify 风格）。
 # ---------------------------------------------------------------------------
 proxy-groups:
-  # 主选择器：默认跟随「⚡ 自动选择」，也可手选具体节点或 DIRECT
+  # 主选择器：默认 MASQUE_H2-1（TCP 443），也可手选其它节点、自动选择或 DIRECT
   - name: "🚀 节点选择"
     type: select
-    proxies: ["⚡ 自动选择", __NODE_NAMES__, DIRECT]
-  # 延迟自动测速：全部节点里挑当前最快的
+    proxies: [__NODE_NAMES__, "⚡ 自动选择", DIRECT]
+  # 延迟自动测速：只挑 TCP 的 MASQUE_H2，避免被手机网络拒绝的 AmneziaWG UDP 节点
   - name: "⚡ 自动选择"
     type: url-test
     url: "https://www.gstatic.com/generate_204"
     interval: 150
     tolerance: 50
-    proxies: [__NODE_NAMES__]
+    include-all: true
+    filter: "^MASQUE_H2-"
   # 住宅落地出口：默认首项（0 号）固定「🚀 节点选择」= 不追加落地（沿用 🚀 节点选择 的结果，保持原行为）；
   # 其余成员按「国家代码升序 → 住宅优先于机房 → 序号数值升序」排序后再添加（避免多国节点交错）；
   # 选中任一落地节点即链式：🚀 节点选择（WARP 载体，见节点块的 dialer-proxy）→ VPN Gate OpenVPN 出口
@@ -2643,13 +2645,20 @@ function 生成proxies(wg, masque, endpoints = CFG.endpoints, includeIpv6 = fals
 
 /**
  * 把节点名列表渲染成流式列表里的带引号节点名（`"A", "B"`）。
+ * MASQUE_H2 节点放最前，使「🚀 节点选择」默认落到 TCP 443 的 MASQUE_H2-1；其余节点顺序不变。
  * JSON.stringify 天然带双引号并转义特殊字符；节点名含连字符与下划线，统一带引号更安全。
  * @param {string[]} nodeNames 节点名列表
  * @returns {string} 逗号分隔的带引号节点名；非数组按空列表处理
  */
 function renderNodeNames(nodeNames) {
     const names = Array.isArray(nodeNames) ? nodeNames : [];
-    return names.map((n) => JSON.stringify(String(n))).join(", ");
+    const h2Prefix = `${PROTOCOL_H2}-`;
+    const h2 = [];
+    const rest = [];
+    for (const name of names) {
+        (String(name).startsWith(h2Prefix) ? h2 : rest).push(name);
+    }
+    return [...h2, ...rest].map((n) => JSON.stringify(String(n))).join(", ");
 }
 
 /**
@@ -2795,7 +2804,7 @@ function normalizeProxyBlock(block) {
  *                          的分块风格一致），无则整行删除（不留空行）；
  *   - __VPNGATE_PROXIES__  独占行，有落地节点则替换为节点块（其前补 1 个空行，与 WARP 节点块
  *                          的分块风格一致），无则整行删除（不留空行）；
- *   - __NODE_NAMES__       行内替换为全部 WARP 节点名（🚀 节点选择 / ⚡ 自动选择 两组各一次）；
+ *   - __NODE_NAMES__       行内替换为全部 WARP 节点名（用于「🚀 节点选择」，MASQUE_H2 排最前）；
  *   - __LANDING_PROXIES__  行内替换为 ["🚀 节点选择"] 或 ["🚀 节点选择", 链式节点..., "🇦🇺 澳大利亚-住宅-1", ...]；
  *                          首项固定「🚀 节点选择」，其后是链式节点（保持传入顺序）与 VPN Gate 节点
  *                          （先按国家代码升序 → 住宅优先于机房 → 序号数值升序排序，见 compareVpnGateNames）。
